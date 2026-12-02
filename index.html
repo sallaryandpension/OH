@@ -324,7 +324,7 @@
     </div>
     <div style="height:10px"></div>
     <button class="btn ghost" id="installFromSettings">📲 איך מתקינים בטלפון?</button>
-    <div class="muted" style="text-align:center;margin-top:10px">גרסה 14</div>
+    <div class="muted" style="text-align:center;margin-top:10px">גרסה 15</div>
   </div>
 </div>
 
@@ -480,10 +480,34 @@ async function ghDeleteFile(path){
 /* Every change re-reads the latest file, applies the change and writes with its sha.
    If the other phone saved in the meantime → conflict → retry. Nothing is overwritten. */
 const queue = [];
-function change(op, msg){
+function change(op, msg, pids){
   op(data); persistLocal(); render();
-  if(!cfg) return Promise.resolve();
-  return new Promise(res=>{ queue.push({op,msg,res}); pump(); });
+  if(!cfg) return Promise.resolve(true);
+  return new Promise(res=>{ queue.push({op,msg,res,pids}); pump(); });
+}
+
+/* Unsaved expense changes are kept in their own list on the phone until GitHub confirms them.
+   If a save fails (no internet, bad token…), they survive a reload or a reconnect and are retried automatically. */
+LS.pending = 'oh_pending';
+let pending = JSON.parse(localStorage.getItem(LS.pending)||'[]');
+const savePending = () => localStorage.setItem(LS.pending, JSON.stringify(pending));
+function addPending(p){                       // p = {k:'up', e} or {k:'del', id}
+  if(!cfg) return null;                       // not connected: everything is in local storage anyway
+  const key = p.k==='up' ? p.e.id : p.id;
+  pending = pending.filter(x => (x.k==='up'? x.e.id : x.id) !== key);
+  p.pid = uid(); pending.push(p); savePending();
+  return p.pid;
+}
+function applyPendingTo(d, list){
+  for(const p of list){
+    if(p.k==='up'){ const i=d.expenses.findIndex(x=>x.id===p.e.id); if(i>=0) d.expenses[i]=p.e; else d.expenses.push(p.e); }
+    else d.expenses = d.expenses.filter(x=>x.id!==p.id);
+  }
+}
+function flushPending(){
+  if(!cfg || busy || queue.length || !pending.length) return;
+  const snap = pending.slice();
+  change(d=>applyPendingTo(d, snap), `שמירת ${snap.length} שינויים שלא נשמרו קודם`, snap.map(p=>p.pid));
 }
 async function pump(){
   if(busy || !queue.length) return;
@@ -499,10 +523,19 @@ async function pump(){
         ok = true; if(queue.length===1) data = d;
       }catch(e){ err=e; break; }
     }
-    queue.shift(); job.res();
-    if(!ok){ busy=false; setSync('error', err?err.message:''); toast('⚠️ השמירה נכשלה: '+(err?err.message:'נסו שוב')); await refresh(true); return; }
+    queue.shift();
+    if(ok && job.pids){ pending = pending.filter(p=>!job.pids.includes(p.pid)); savePending(); }
+    job.res(ok);
+    if(!ok){
+      // keep everything still queued as pending (it is already in the pending list), drop the in-memory queue
+      while(queue.length) queue.shift().res(false);
+      busy=false; setSync('error', err?err.message:'');
+      toast(`⚠️ השמירה נכשלה, ההוצאה שמורה בטלפון ותישלח שוב אוטומטית`);
+      return;
+    }
   }
-  busy=false; persistLocal(); render(); setSync('ok');
+  busy=false; if(pending.length) applyPendingTo(data, pending);
+  persistLocal(); render(); setSync('ok');
 }
 async function refresh(silent){
   if(!cfg){ setSync('local'); return; }
@@ -511,8 +544,9 @@ async function refresh(silent){
   try{
     const res = await ghFetch(silent);
     if(busy) return;
-    if(!res.notModified){ data = res.d; persistLocal(); render(); }
+    if(!res.notModified){ data = res.d; if(pending.length) applyPendingTo(data, pending); persistLocal(); render(); }
     setSync('ok');
+    flushPending();
   }catch(e){ setSync('error', /fetch|network|load/i.test(e.message) ? 'אין חיבור לאינטרנט או ש-GitHub לא זמין כרגע' : e.message); }
 }
 function persistLocal(){ localStorage.setItem(cfg? LS.cache : LS.local, JSON.stringify(data)); }
@@ -658,7 +692,8 @@ async function deleteExpense(id){
   const e=data.expenses.find(x=>x.id===id); if(!e) return;
   if(!confirm(`למחוק את ההוצאה "${catOf(e.cat).name}" על ${fmt(e.amount)}?`)) return;
   toast('נמחק');
-  await change(d=>{ d.expenses=d.expenses.filter(x=>x.id!==id); }, 'מחיקת הוצאה');
+  const pid = addPending({k:'del', id});
+  await change(d=>{ d.expenses=d.expenses.filter(x=>x.id!==id); }, 'מחיקת הוצאה', pid?[pid]:null);
   dropReceipt(e.receipt);
 }
 
@@ -886,8 +921,9 @@ $('#fSave').onclick = async () => {
   form = null; closeModal('#expModal');
   if(e.date.slice(0,7)!==month){ month=e.date.slice(0,7); }
   toast(editing? 'ההוצאה עודכנה ✓' : `נוסף: ${c.icon} ${c.name} ${fmt(e.amount)}`);
+  const pid = addPending({k:'up', e});
   await change(d=>{ const i=d.expenses.findIndex(x=>x.id===e.id); if(i>=0) d.expenses[i]=e; else d.expenses.push(e); },
-               `${editing?'עדכון':'הוספה'}: ${e.amount} ${c.name}`);
+               `${editing?'עדכון':'הוספה'}: ${e.amount} ${c.name}`, pid?[pid]:null);
   if(oldReceipt && oldReceipt!==receipt) dropReceipt(oldReceipt);
 };
 
@@ -923,9 +959,10 @@ $('#ghConnect').onclick = async () => {
       const init = normalize(JSON.parse(localStorage.getItem(LS.local)||'null'));
       const put = await ghPut(init, null, 'יצירת קובץ ההוצאות'); if(put.conflict) throw new Error('התנגשות, נסו שוב');
       data=init; localStorage.removeItem(LS.local);
-    } else data=d;
+    } else { data=d; if(pending.length) applyPendingTo(data, pending); }   // keep changes that never reached GitHub
     localStorage.setItem(LS.cfg, JSON.stringify(cfg)); persistLocal(); setSync('ok'); toast('מחובר ✓'); render(); renderSettings();
     await uploadLocal();
+    flushPending();
   }catch(e){ cfg=prev; setSync(cfg?'error':'local', e.message); toast('⚠️ '+e.message); }
 };
 /* Expenses saved on this device before it was connected are merged into GitHub automatically (no duplicates). */
@@ -934,9 +971,10 @@ async function uploadLocal(){
   const local = normalize(JSON.parse(localStorage.getItem(LS.local)||'null'));
   if(!local.expenses.length){ localStorage.removeItem(LS.local); return; }
   const n = local.expenses.length;
-  await change(d=>{ const ids=new Set(d.expenses.map(e=>e.id)); for(const e of local.expenses) if(!ids.has(e.id)) d.expenses.push(e);
+  const ok = await change(d=>{ const ids=new Set(d.expenses.map(e=>e.id)); for(const e of local.expenses) if(!ids.has(e.id)) d.expenses.push(e);
     const cids=new Set(d.settings.categories.map(c=>c.id)); for(const c of local.settings.categories) if(!cids.has(c.id)) d.settings.categories.push(c); },
     `העלאת ${n} הוצאות שנשמרו במכשיר`);
+  if(!ok) return;                     // upload failed: keep them on the phone, try again next time
   localStorage.removeItem(LS.local);
   toast(`☁️ ${n} הוצאות מהמכשיר הועלו לסנכרון`);
 }
