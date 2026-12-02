@@ -190,6 +190,7 @@
     <h2 id="monthTitle"></h2>
     <button id="mNext" title="חודש הבא">‹</button>
   </div>
+  <button type="button" id="prevHint" class="install hidden" style="width:100%;cursor:pointer;font:inherit;color:var(--ink)"></button>
 
   <div class="card" id="sumCard">
     <div class="total"><span>שילמנו ביחד</span><b id="sTotal"></b></div>
@@ -323,7 +324,7 @@
     </div>
     <div style="height:10px"></div>
     <button class="btn ghost" id="installFromSettings">📲 איך מתקינים בטלפון?</button>
-    <div class="muted" style="text-align:center;margin-top:10px">גרסה 12</div>
+    <div class="muted" style="text-align:center;margin-top:10px">גרסה 13</div>
   </div>
 </div>
 
@@ -400,7 +401,7 @@ const DEFAULT_CATS = [
 const DEFAULT_PCT_A = 80;   // 1:4 → על כל שקל של הדר, 4 של אור
 const VERB = { a:{owe:'צריך', you:'אתה צריך', youGet:'אתה צריך לקבל'}, b:{owe:'צריכה', you:'את צריכה', youGet:'את צריכה לקבל'} };
 
-function freshData(){ return { version:2, settings:{ names:{a:'אור',b:'הדר'}, defaultPctA:DEFAULT_PCT_A,
+function freshData(){ return { version:2, settings:{ names:{a:'אור',b:'הדר'}, defaultPctA:DEFAULT_PCT_A, goals:{},
   categories:JSON.parse(JSON.stringify(DEFAULT_CATS)) }, expenses:[] }; }
 function normalize(d){
   const f = freshData();
@@ -594,6 +595,13 @@ function render(){
   $('#monthTitle').textContent = 'הוצאות החודש ' + mLabel(month);
 
   const items = monthExpenses(month).sort((x,y)=> y.date.localeCompare(x.date) || y.ts-x.ts);
+  // a new month started: point to last month so nothing looks "lost"
+  const pm = shiftMonth(month,-1), pmCount = monthExpenses(pm).length, ph = $('#prevHint');
+  if(!items.length && pmCount){
+    ph.innerHTML = `<span>📅 ההוצאות של ${mLabel(pm)} שמורות (${pmCount})</span><span style="color:var(--brand)">לצפייה ›</span>`;
+    ph.onclick = () => { month = pm; $('#result').classList.add('hidden'); render(); };
+    ph.classList.remove('hidden');
+  } else ph.classList.add('hidden');
   $('#rowsCount').textContent = items.length ? `הוצאות החודש (${items.length})` : 'אין עדיין הוצאות בחודש הזה';
   $('#rows').innerHTML = !items.length ? `<div class="empty">עוד אין הוצאות בחודש הזה.<br>לחצו על "הוסף הוצאה" כדי להתחיל.</div>`
     : `<div class="cols">${['a','b'].map(p=>{
@@ -659,7 +667,7 @@ let form = null;
 $('#addBtn').onclick = () => openExpense(null);
 function openExpense(id){
   const e = id && data.expenses.find(x=>x.id===id);
-  const defDate = month===todayStr().slice(0,7) ? todayStr() : month+'-01';
+  const defDate = todayStr();   // always today (change it in the date field for an older expense)
   form = e ? { id:e.id, cat:e.cat, payer:e.payer, pctA:e.pctA, mode:e.splitMode||'pct', receipt:e.receipt||null, newReceipt:null, removeReceipt:false }
            : { id:null, cat:null, payer:me||'a', pctA:data.settings.defaultPctA, mode:'pct', receipt:null, newReceipt:null, removeReceipt:false };
   $('#mTitle').textContent = e? 'עריכת הוצאה' : 'הוצאה חדשה';
@@ -953,7 +961,7 @@ function askMe(){ const n=N(); $('#meModal [data-me="a"]').textContent=n.a; $('#
 
 /* ================= Monthly goal ================= */
 function renderGoal(spent){
-  const g = data.settings.goals[month], box = $('#goalBox');
+  const g = (data.settings.goals||{})[month], box = $('#goalBox');
   if(!g){ box.className='goal'; box.innerHTML = `<button type="button" class="linkbtn" id="goalAdd">🎯 הוספת יעד לחודש</button>`; $('#goalAdd').onclick=openGoal; return; }
   const pct = spent/g*100, over = spent>g;
   box.className = 'goal' + (over?' over':'');
@@ -964,10 +972,10 @@ function renderGoal(spent){
   $('#goalEdit').onclick = openGoal;
 }
 function openGoal(){
-  const g = data.settings.goals[month];
+  const g = (data.settings.goals||{})[month];
   $('#goalLbl').textContent = 'יעד הוצאות ל' + mLabel(month);
   $('#goalInput').value = g || '';
-  const prev = data.settings.goals[shiftMonth(month,-1)];
+  const prev = (data.settings.goals||{})[shiftMonth(month,-1)];
   $('#goalHint').textContent = !g && prev ? `בחודש הקודם היעד היה ${fmt(prev)}` : 'כמה אתם רוצים להוציא ביחד בחודש הזה';
   $('#goalRemove').classList.toggle('hidden', !g);
   openModal('#goalModal');
@@ -1078,7 +1086,7 @@ $('#installBtn').onclick = async () => {
 $('#installFromSettings').onclick = () => { installFrom = '#setModal'; $('#installBtn').click(); };
 
 /* ================= Start ================= */
-render();
+try{ render(); }catch(e){ console.error(e); }   // a display error must never stop sync from starting
 if(cfg) refresh().then(uploadLocal); else setSync('local');
 if(!me) askMe();
 showInstallBar();
