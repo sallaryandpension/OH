@@ -324,7 +324,7 @@
     </div>
     <div style="height:10px"></div>
     <button class="btn ghost" id="installFromSettings">📲 איך מתקינים בטלפון?</button>
-    <div class="muted" style="text-align:center;margin-top:10px">גרסה 13</div>
+    <div class="muted" style="text-align:center;margin-top:10px">גרסה 14</div>
   </div>
 </div>
 
@@ -513,7 +513,7 @@ async function refresh(silent){
     if(busy) return;
     if(!res.notModified){ data = res.d; persistLocal(); render(); }
     setSync('ok');
-  }catch(e){ setSync('error', e.message); }
+  }catch(e){ setSync('error', /fetch|network|load/i.test(e.message) ? 'אין חיבור לאינטרנט או ש-GitHub לא זמין כרגע' : e.message); }
 }
 function persistLocal(){ localStorage.setItem(cfg? LS.cache : LS.local, JSON.stringify(data)); }
 const sleep = ms => new Promise(r=>setTimeout(r,ms));
@@ -1090,7 +1090,12 @@ try{ render(); }catch(e){ console.error(e); }   // a display error must never st
 if(cfg) refresh().then(uploadLocal); else setSync('local');
 if(!me) askMe();
 showInstallBar();
-$('#sync').onclick = () => { if(cfg) refresh(); else $('#gear').click(); };
+$('#sync').onclick = async () => {
+  if(!cfg){ toast('📱 הטלפון הזה לא מחובר לסנכרון. פותח הגדרות…'); setTimeout(()=>$('#gear').click(), 900); return; }
+  await refresh();
+  const msg = $('#sync').title;
+  toast($('#sync').textContent.includes('⚠️') ? '⚠️ ' + (msg || 'שגיאה לא ידועה') : `✓ מחובר ל-${cfg.owner}/${cfg.repo} · ${data.expenses.length} הוצאות`);
+};
 setInterval(()=>{ if(cfg && document.visibilityState==='visible') refresh(true); }, 5000);
 document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState==='visible') refresh(true); });
 if('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(()=>{});
