@@ -178,6 +178,10 @@
 </header>
 
 <main>
+  <div id="offlineBar" class="install hidden" style="border-color:var(--danger);background:transparent;flex-wrap:wrap">
+    <span>⚠️ הטלפון הזה לא מחובר לסנכרון. ההוצאות שמורות ב-GitHub, וכדי לראות אותן צריך להזין את ה-Token.</span>
+    <button class="btn small" id="offlineConnect">חיבור</button>
+  </div>
   <div id="installBar" class="install hidden">
     <span>📲 להתקנה כאפליקציה בטלפון</span>
     <span style="display:flex;gap:8px;align-items:center">
@@ -324,7 +328,8 @@
     </div>
     <div style="height:10px"></div>
     <button class="btn ghost" id="installFromSettings">📲 איך מתקינים בטלפון?</button>
-    <div class="muted" style="text-align:center;margin-top:10px">גרסה 15</div>
+    <div class="muted" id="storageState" style="text-align:center;margin-top:10px"></div>
+    <div class="muted" style="text-align:center;margin-top:10px">גרסה 16</div>
   </div>
 </div>
 
@@ -572,7 +577,21 @@ function ratioText(p){            // 80 → "1:4"
   return `על כל ₪${Math.round(b)/k} של ${N().b}, ₪${Math.round(a)/k} של ${N().a}`;
 }
 function toast(t){ const el=$('#toast'); el.textContent=t; el.classList.add('show'); clearTimeout(toast._t); toast._t=setTimeout(()=>el.classList.remove('show'),2600); }
+/* Ask the phone to keep this app's data permanently, so Android/iOS won't delete it
+   (including the saved Token) when storage runs low. Granted automatically for installed apps. */
+let storageProtected = null;
+async function protectStorage(){
+  try{
+    if(!navigator.storage || !navigator.storage.persist) { storageProtected = null; return; }
+    storageProtected = await navigator.storage.persisted() || await navigator.storage.persist();
+  }catch(e){ storageProtected = null; }
+  const el = $('#storageState'); if(!el) return;
+  el.textContent = storageProtected===true ? '🔒 הנתונים בטלפון מוגנים מפני מחיקה אוטומטית'
+    : storageProtected===false ? '🔓 הטלפון עוד לא אישר הגנה על הנתונים (מתקבל לרוב אחרי התקנה למסך הבית)'
+    : '';
+}
 function setSync(state,msg){
+  const off = $('#offlineBar'); if(off) off.classList.toggle('hidden', state!=='local');
   $('#sync').textContent = { ok:'✓ מסונכרן', saving:'⏳ שומר…', loading:'⏳ טוען…', local:'📱 מקומי', error:'⚠️ שגיאה' }[state];
   $('#sync').title = msg||'';
 }
@@ -1128,6 +1147,9 @@ try{ render(); }catch(e){ console.error(e); }   // a display error must never st
 if(cfg) refresh().then(uploadLocal); else setSync('local');
 if(!me) askMe();
 showInstallBar();
+protectStorage();
+document.addEventListener('click', ()=>{ if(storageProtected===false) protectStorage(); }, {once:true});  // some browsers only grant after a tap
+$('#offlineConnect').onclick = () => $('#gear').click();
 $('#sync').onclick = async () => {
   if(!cfg){ toast('📱 הטלפון הזה לא מחובר לסנכרון. פותח הגדרות…'); setTimeout(()=>$('#gear').click(), 900); return; }
   await refresh();
